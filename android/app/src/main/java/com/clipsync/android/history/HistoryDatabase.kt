@@ -149,22 +149,37 @@ internal class HistoryDatabase(context: Context, private val cipher: HistoryCiph
         }
         HistoryStoragePolicy.evictions(oldest).forEach { db.delete("entries", "id = ?", arrayOf(it.toString())) }
     }
-    private data class EntryMetadata(val id: Long, val preview: String, val timestamp: Long,
-        val direction: String, val previewOnly: Boolean, val originalBytes: Int, val pinned: Boolean)
+    private data class EntryMetadata(val id: Long, val timestamp: Long,
+        val direction: String, val previewOnly: Boolean, val originalBytes: Int, val pinned: Boolean, val contentHash: String?)
 
-    fun list(): List<HistoryEntry> {
-        // Read payloads individually after closing the metadata cursor: a single cursor window
+    /**
+     * Decrypted text per row id, so each row is decrypted once instead of decrypting the whole history on every
+     * change. A row's text never changes; the stored content fingerprint guards against a reused id.
+     */
+    private class Decrypted(val contentHash: String?, val preview: String, val fullText: String)
+    private val decrypted = HashMap<Long, Decrypted>()
+
+    @Synchronized fun list(): List<HistoryEntry> {
+        // Read previews and payloads individually after closing the metadata cursor: a single cursor window
         // must not hold many large encrypted clips at once.
         val metadata = readableDatabase.rawQuery(
-            "SELECT id, preview, created, direction, payload IS NULL, original_bytes, pinned FROM entries ORDER BY created DESC, id DESC", null
+            "SELECT id, created, direction, payload IS NULL, original_bytes, pinned, content_hash FROM entries ORDER BY created DESC, id DESC", null
         ).use { c -> buildList {
-            while (c.moveToNext()) add(EntryMetadata(c.getLong(0), cipher.decrypt(c.getBlob(1), "preview"),
-                c.getLong(2), c.getString(3), c.getInt(4) != 0, c.getInt(5), c.getInt(6) != 0))
+            while (c.moveToNext()) add(EntryMetadata(c.getLong(0), c.getLong(1), c.getString(2), c.getInt(3) != 0, c.getInt(4), c.getInt(5) != 0,
+                if (c.isNull(6)) null else c.getString(6)))
         } }
+        decrypted.keys.retainAll(metadata.mapTo(HashSet()) { it.id })
         return metadata.map { row ->
-            val fullText = if (row.previewOnly) row.preview else payload(row.id) ?: row.preview
-            HistoryEntry(row.id, row.preview, row.timestamp, row.direction, row.previewOnly, row.originalBytes, fullText, row.pinned)
+            val text = decrypted[row.id]?.takeIf { it.contentHash == row.contentHash } ?: run {
+                val preview = decryptPreview(row.id)
+                Decrypted(row.contentHash, preview, if (row.previewOnly) preview else payload(row.id) ?: preview).also { decrypted[row.id] = it }
+            }
+            HistoryEntry(row.id, text.preview, row.timestamp, row.direction, row.previewOnly, row.originalBytes, text.fullText, row.pinned)
         }
+    }
+    private fun decryptPreview(id: Long): String = readableDatabase.rawQuery("SELECT preview FROM entries WHERE id = ?", arrayOf(id.toString())).use {
+        check(it.moveToFirst()) { "History row disappeared while listing" }
+        cipher.decrypt(it.getBlob(0), "preview")
     }
     fun payload(id: Long): String? = readableDatabase.rawQuery("SELECT payload FROM entries WHERE id = ?", arrayOf(id.toString())).use {
         if (it.moveToFirst() && !it.isNull(0)) cipher.decrypt(it.getBlob(0), "payload") else null
@@ -174,7 +189,7 @@ internal class HistoryDatabase(context: Context, private val cipher: HistoryCiph
         writableDatabase.update("entries", ContentValues().apply { put("pinned", if (pinned) 1 else 0) },
             "id = ?", arrayOf(id.toString()))
     }
-    fun clear() { writableDatabase.delete("entries", null, null); writableDatabase.execSQL("VACUUM") }
+    @Synchronized fun clear() { writableDatabase.delete("entries", null, null); writableDatabase.execSQL("VACUUM"); decrypted.clear() }
 }
 
 internal object HistoryStoragePolicy {

@@ -7,7 +7,7 @@ PKG="$ROOT/macos"
 DIST="$ROOT/dist"
 APP="$DIST/FerryClip.app"
 VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$ROOT/windows/ClipSync.Windows/ClipSync.Windows.csproj" | head -1)"
-VERSION="${VERSION:-1.0.1}"
+VERSION="${VERSION:-1.1.0}"
 
 # With only the Command Line Tools, the newest SDK's SwiftUI needs a macro plugin that is shipped with Xcode only.
 # Prefer the newest SDK whose SwiftUI still builds without it (26.x); Xcode users get the default SDK.

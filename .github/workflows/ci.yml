@@ -88,3 +88,25 @@ jobs:
       - name: Assemble Android debug APK
         working-directory: android
         run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug
+
+  macos:
+    name: macOS (Swift tests and app bundle)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show Swift toolchain
+        run: |
+          xcode-select -p
+          swift --version
+
+      - name: Run Mac tests
+        working-directory: macos
+        run: swift test
+
+      - name: Build universal Mac app bundle
+        run: bash scripts/build-macos.sh

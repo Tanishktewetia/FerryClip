@@ -35,8 +35,13 @@ internal class HistoryCipher(
     }
 }
 
+// Opening AndroidKeyStore and fetching a key is a system IPC; doing it for every row made listing history slow.
+@Volatile private var cachedHistoryKey: SecretKey? = null
+@Volatile private var cachedFingerprintKey: SecretKey? = null
+
 @Synchronized
 private fun historyKey(): SecretKey {
+    cachedHistoryKey?.let { return it }
     val alias = "ferryclip_history_aes_v2"
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     if (!store.containsAlias(alias)) {
@@ -48,11 +53,12 @@ private fun historyKey(): SecretKey {
             generateKey()
         }
     }
-    return store.getKey(alias, null) as SecretKey
+    return (store.getKey(alias, null) as SecretKey).also { cachedHistoryKey = it }
 }
 
 @Synchronized
 private fun historyFingerprintKey(): SecretKey {
+    cachedFingerprintKey?.let { return it }
     val alias = "ferryclip_history_dedupe_hmac_v1"
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     if (!store.containsAlias(alias)) {
@@ -64,5 +70,5 @@ private fun historyFingerprintKey(): SecretKey {
             generateKey()
         }
     }
-    return store.getKey(alias, null) as SecretKey
+    return (store.getKey(alias, null) as SecretKey).also { cachedFingerprintKey = it }
 }

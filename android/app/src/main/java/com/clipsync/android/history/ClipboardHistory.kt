@@ -3,6 +3,7 @@ package com.clipsync.android.history
 import android.content.Context
 import com.clipsync.android.logging.FileLogger
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +24,13 @@ class ClipboardHistory private constructor(context: Context) {
     val entries: StateFlow<List<HistoryEntry>> = mutableEntries.asStateFlow()
     private val mutableError = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = mutableError.asStateFlow()
+    private class RemoteEvent(val text: String, val origin: String, val sequence: Long, val receivedAt: Long)
+    /** Remote clips are saved one at a time in arrival order; a lower sequence saved late would be skipped. */
+    private val remoteEvents = Channel<RemoteEvent>(Channel.UNLIMITED)
     init {
+        scope.launch {
+            for (event in remoteEvents) safely { recordRemoteEvent(event.text, event.origin, event.sequence, event.receivedAt) }
+        }
         scope.launch {
             safely { preferences.options.collect { settings ->
                 safely { mutex.withLock {
@@ -61,11 +68,16 @@ class ClipboardHistory private constructor(context: Context) {
             }
         } } }
     }
+    /** Saves a received clip without making the caller wait; failures are logged and never affect sync. */
+    fun recordRemoteEventInBackground(text: String, origin: String, sequence: Long) {
+        remoteEvents.trySend(RemoteEvent(text, origin, sequence, System.currentTimeMillis()))
+    }
+
     /** Records a unique remote clipboard event, even if its text matches the previous clip. */
-    suspend fun recordRemoteEvent(text: String, origin: String, sequence: Long) = withContext(Dispatchers.IO) {
+    suspend fun recordRemoteEvent(text: String, origin: String, sequence: Long, receivedAt: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val settings = preferences.options.first()
-            val saved = db.recordRemoteEvent(text, origin, sequence, settings, System.currentTimeMillis(), sensitive = false)
+            val saved = db.recordRemoteEvent(text, origin, sequence, settings, receivedAt, sensitive = false)
             mutableEntries.value = db.list()
             mutableOptions.value = settings
             mutableError.value = null

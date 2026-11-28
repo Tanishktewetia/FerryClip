@@ -198,9 +198,11 @@ class ClipboardWatchService : Service() {
                         } },
                         receive = { text, origin, sequence ->
                             check(attempt == peer.generation)
+                            // Queue the history save instead of waiting for it: encrypting and listing history
+                            // used to delay every received clip by seconds before it reached the clipboard.
                             if (origin != null && sequence != null) {
                                 com.clipsync.android.history.ClipboardHistory.get(applicationContext)
-                                    .recordRemoteEvent(text, origin, sequence)
+                                    .recordRemoteEventInBackground(text, origin, sequence)
                             } else {
                                 com.clipsync.android.history.ClipboardHistory.get(applicationContext).record(text, "From PC")
                             }

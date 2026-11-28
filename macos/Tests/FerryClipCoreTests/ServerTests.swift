@@ -242,6 +242,21 @@ final class PhoneClient {
         #expect(server.currentPairingCode == nil)
     }
 
+    @Test func cancelPairingClosesTheCode() throws {
+        let (server, _) = try makeServer(port: 48806)
+        defer { server.stop() }
+        let code = try server.beginPairing()
+        #expect(server.currentPairingCode == code)
+        #expect(server.cancelPairing())
+        #expect(server.currentPairingCode == nil)
+        #expect(server.pairingExpiresAt == nil)
+        #expect(!server.cancelPairing())
+        // A new phone is refused once the window is closed, exactly as when pairing was never opened.
+        let pair = PhoneClient(port: 48806, identity: try .generate(), alpn: SyncServer.pairProtocol)
+        #expect(throws: (any Error).self) { try pair.start(); _ = try pair.readLine() }
+        pair.cancel()
+    }
+
     @Test func replayOnReconnectDeliversNewestClip() throws {
         let (server, _) = try makeServer(port: 48805)
         defer { server.stop() }

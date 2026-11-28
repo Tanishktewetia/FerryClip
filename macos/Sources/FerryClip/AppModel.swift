@@ -169,6 +169,12 @@ final class AppModel: ObservableObject {
 
     func beginPairing() { perform { try self.server.beginPairing() } }
 
+    /// Closing the pairing panel ends its code; it is not reported as expired.
+    func cancelPairing() {
+        server.cancelPairing()
+        pairingCode = nil; pairingDeadline = nil; lastCodeExpired = false
+    }
+
     func setPaused(_ value: Bool) { server.isPaused = value; refresh() }
 
     func setDeviceSync(_ id: String, _ enabled: Bool) { perform { try self.server.setPhonePaused(id, !enabled) } }

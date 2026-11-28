@@ -96,7 +96,7 @@ struct DevicesView: View {
                 Text("Replacing your phone? Forget the old device, then pair your new phone.").font(.system(size: 13.5)).foregroundColor(Theme.text.opacity(0.9))
                 if addingDevice || model.pairingActive {
                     Card {
-                        HStack { Text("Add a device").title(); Spacer(); Button("Close") { addingDevice = false }.buttonStyle(FCButtonStyle(kind: .secondary, compact: true)) }
+                        HStack { Text("Add a device").title(); Spacer(); Button("Close") { addingDevice = false; model.cancelPairing() }.buttonStyle(FCButtonStyle(kind: .secondary, compact: true)) }
                         PairingSteps().padding(.top, 12)
                         PairingPanel(showHeader: false)
                     }

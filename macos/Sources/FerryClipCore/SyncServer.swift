@@ -515,6 +515,18 @@ public final class SyncServer {
         return code
     }
 
+    /// Closes an open pairing window at once, so its code stops working. Returns false if none was open.
+    @discardableResult
+    public func cancelPairing() -> Bool {
+        let wasOpen: Bool = queue.sync {
+            guard pairCode != nil else { return false }
+            pairUntil = .distantPast; pairCode = nil; pairAttempts = 0
+            return true
+        }
+        if wasOpen { Log.shared.info("Pairing code closed by the user") ; changed() }
+        return wasOpen
+    }
+
     public func renamePhone(_ id: String, _ name: String) throws {
         try queue.sync { try store.rename(id, name) }
         changed()

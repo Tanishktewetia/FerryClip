@@ -19,7 +19,10 @@ enum SelfTest {
         setenv("FERRYCLIP_DATA_DIR", dir.path, 1)
         setenv("FERRYCLIP_LOG_DIR", dir.appendingPathComponent("logs").path, 1)
         Storage.directory = dir
-        let server = SyncServer(identity: try! DeviceIdentity.generate(), port: 48999, advertise: false)
+        // SELFTEST_PAIRED seeds one saved phone so the Devices page shows its "add another device" layout.
+        let store = PeerStore()
+        if ProcessInfo.processInfo.environment["SELFTEST_PAIRED"] != nil { try? store.pin(String(repeating: "B", count: 64), replacing: nil) }
+        let server = SyncServer(identity: try! DeviceIdentity.generate(), store: store, port: 48999, advertise: false)
         let model = AppModel(server: server)
         model.clipboard.stop()
         for i in 0..<40 { model.historyStore.record("Sample clip \(i)", direction: i % 3 == 0 ? "Received" : "Copied") }

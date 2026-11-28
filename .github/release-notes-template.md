@@ -4,6 +4,13 @@
 - Portable package: `FerryClip-Windows-Portable.zip`
 - SHA-256 checksums: `SHA256SUMS-windows.txt`
 
+## macOS
+
+- App: `FerryClip-macOS.zip` (universal: Apple silicon and Intel, macOS 13 or later)
+- SHA-256 checksum: `SHA256SUMS-macos.txt`
+
+The Mac app is ad-hoc signed and not notarized. After moving it to Applications, open it once, then select **Open Anyway** in System Settings → Privacy & Security.
+
 ## Android APK
 
 The APK will be added manually before this draft is published.

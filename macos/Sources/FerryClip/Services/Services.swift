@@ -98,7 +98,7 @@ final class ClipboardWatcher {
     func stop() { timer?.cancel() }
 }
 
-// MARK: - History (AES-GCM at rest, key in the login Keychain)
+// MARK: - History (AES-GCM at rest, key in a private file)
 
 struct HistoryEntry: Codable, Identifiable, Equatable {
     var id: UUID
@@ -189,37 +189,45 @@ final class HistoryStore {
 
     private func historyKey() throws -> SymmetricKey {
         if let key { return key }
-        let k = try Keychain.historyKey()
+        let k = try HistoryKey.load()
         key = k
         return k
     }
 }
 
-enum Keychain {
-    enum Failure: Error { case status(OSStatus) }
-    static let service = "app.ferryclip.mac"
+enum HistoryKey {
+    static let legacyService = "app.ferryclip.mac"
 
-    /// 256-bit key in the login Keychain. Isolated test runs (FERRYCLIP_DATA_DIR) use a 0600 file instead.
-    static func historyKey() throws -> SymmetricKey {
-        if ProcessInfo.processInfo.environment["FERRYCLIP_DATA_DIR"] != nil {
-            let url = Storage.url("history.key")
-            if let data = try? Data(contentsOf: url), data.count == 32 { return SymmetricKey(data: data) }
-            let key = SymmetricKey(size: .bits256)
-            try Storage.writeSecret(key.withUnsafeBytes { Data($0) }, to: url)
-            return key
+    /// 256-bit key in a 0600 file inside the 0700 data folder, the same protection as the device identity.
+    /// Keychain was dropped: an ad-hoc signed app gets a new signature on every update, so macOS kept asking
+    /// for the login keychain password. A key left in Keychain by an older build is moved over once.
+    static func load() throws -> SymmetricKey {
+        let url = Storage.url("history.key")
+        if let data = try? Data(contentsOf: url), data.count == 32 { return SymmetricKey(data: data) }
+        let key: SymmetricKey
+        if FileManager.default.fileExists(atPath: Storage.url("history.dat").path) {
+            if let old = legacyKeychainKey() {
+                key = old
+                Log.shared.info("History key moved from Keychain to the data folder")
+            } else {
+                // Old history was sealed with a Keychain key we can no longer read; keep it aside rather than fail forever.
+                let aside = Storage.url("history-unreadable-\(Int(Date().timeIntervalSince1970)).dat")
+                try? FileManager.default.moveItem(at: Storage.url("history.dat"), to: aside)
+                Log.shared.warn("Previous history could not be unlocked; started a new history (old file kept as \(aside.lastPathComponent))")
+                key = SymmetricKey(size: .bits256)
+            }
+        } else {
+            key = SymmetricKey(size: .bits256)
         }
-        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "history-key", kSecReturnData: true]
-        var out: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &out)
-        if status == errSecSuccess, let data = out as? Data, data.count == 32 { return SymmetricKey(data: data) }
-        guard status == errSecItemNotFound else { throw Failure.status(status) }
-        let key = SymmetricKey(size: .bits256)
-        let add: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "history-key",
-                                    kSecAttrLabel: "FerryClip history key", kSecValueData: key.withUnsafeBytes { Data($0) },
-                                    kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock]
-        let added = SecItemAdd(add as CFDictionary, nil)
-        guard added == errSecSuccess else { throw Failure.status(added) }
+        try Storage.writeSecret(key.withUnsafeBytes { Data($0) }, to: url)
         return key
+    }
+
+    private static func legacyKeychainKey() -> SymmetricKey? {
+        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: legacyService, kSecAttrAccount: "history-key", kSecReturnData: true]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data, data.count == 32 else { return nil }
+        return SymmetricKey(data: data)
     }
 }
 

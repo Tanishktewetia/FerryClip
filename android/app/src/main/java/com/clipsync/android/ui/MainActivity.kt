@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
@@ -246,9 +245,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         SyncRuntime.receiver.engine.hashGuard.observeLocal(text)
         val payload = com.clipsync.android.logging.DiagnosticsShare.clipboardPayload(text)
         val clip = ClipData.newPlainText(payload.label, payload.text)
-        if (payload.isSensitive) clip.description.extras = PersistableBundle().apply {
-            putBoolean(if (Build.VERSION.SDK_INT >= 33) "android.content.extra.IS_SENSITIVE" else "android.content.extra.IS_SENSITIVE", true)
-        }
+        if (payload.isSensitive) clip.description.extras = com.clipsync.android.clipboard.ClipboardWriter.ownExtras()
         getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         FileLogger.info("Diagnostics copied by user")
     }

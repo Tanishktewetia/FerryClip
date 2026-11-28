@@ -6,6 +6,10 @@ struct HistoryView: View {
     enum Filter { case all, mac, phone }
     @State private var query = ""
     @State private var filter: Filter = .all
+    @State private var dateFilter: HistoryDateFilter = .any
+    @State private var customFrom = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+    @State private var customTo = Date()
+    @State private var pinnedOnly = false
     @FocusState private var searchFocused: Bool
 
     var counts: (all: Int, mac: Int, phone: Int) {
@@ -15,6 +19,8 @@ struct HistoryView: View {
     var filtered: [HistoryEntry] {
         model.history.filter { e in
             (filter == .all || (filter == .phone) == e.fromPhone)
+                && (!pinnedOnly || e.pinned)
+                && dateFilter.contains(e.at)
                 && (query.isEmpty || (!e.sensitive && e.text.localizedCaseInsensitiveContains(query)))
         }
     }
@@ -34,6 +40,10 @@ struct HistoryView: View {
             switch self { case .header(let t): return "h:" + t; case .clip(let e): return "c:\(e.id)" }
         }
     }
+    var filtersActive: Bool { filter != .all || dateFilter != .any || pinnedOnly || !query.isEmpty }
+
+    func clearFilters() { filter = .all; dateFilter = .any; pinnedOnly = false; query = "" }
+
     var rows: [Row] { groups.flatMap { [Row.header($0.0)] + $0.1.map(Row.clip) } }
 
     var body: some View {
@@ -51,10 +61,12 @@ struct HistoryView: View {
                 chip("From Mac (\(counts.mac))", .mac)
                 chip("From phone (\(counts.phone))", .phone)
             }
-            content.padding(.top, 22)
+            filterBar.padding(.top, 12)
+            content.padding(.top, 18)
             Rectangle().fill(Theme.line).frame(height: 1)
             HStack {
-                Text("\(model.history.count) of \(model.settings.history.limit) items").font(.system(size: 15)).foregroundColor(Theme.text.opacity(0.9))
+                Text((filtersActive ? "\(filtered.count) shown · " : "") + "\(model.history.count) of \(model.settings.history.limit) items")
+                    .font(.system(size: 15)).foregroundColor(Theme.text.opacity(0.9))
                 Spacer()
                 Button("Clear history") { model.confirmClearHistory() }.buttonStyle(FCButtonStyle(kind: .ghost, textColor: Theme.danger))
                     .disabled(model.history.isEmpty)
@@ -74,7 +86,9 @@ struct HistoryView: View {
         } else if model.history.isEmpty {
             centered("No clipboard history yet", "Text you copy on your Mac or receive from your phone will appear here.")
         } else if filtered.isEmpty {
-            centered("No results", "Try another search or choose a different filter.")
+            centered("No results", "No clips match these filters. Try another date range or search.") {
+                Button("Clear filters", action: clearFilters).buttonStyle(FCButtonStyle(kind: .secondary)).padding(.top, 8)
+            }
         } else {
             ScrollView {
                 // One flat list with stable ids. Nested ForEach groups left stale rows behind when a clip moved
@@ -94,11 +108,54 @@ struct HistoryView: View {
         }
     }
 
-    func centered(_ title: String, _ detail: String) -> some View {
+    var filterBar: some View {
+        HStack(spacing: 10) {
+            PopupMenuButton(items: (HistoryDateFilter.presets.map { preset in (preset.title, preset == dateFilter, { dateFilter = preset }) })
+                            + [("Custom range…", dateFilter.isCustom, { dateFilter = .custom(from: customFrom, to: customTo) })]) {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar").font(.system(size: 14))
+                    Text(dateFilter.title).font(.system(size: 14.5)).lineLimit(1).fixedSize()
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundColor(dateFilter == .any ? Theme.text : Theme.accent)
+                .padding(.horizontal, 14).frame(height: 36)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raised))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(dateFilter == .any ? .clear : Theme.accent))
+            }
+            .help("Filter by date")
+            if dateFilter.isCustom {
+                Text("From").font(.system(size: 14)).foregroundColor(Theme.muted)
+                DatePicker("From", selection: Binding(get: { customFrom }, set: { customFrom = $0; dateFilter = .custom(from: $0, to: customTo) }), displayedComponents: .date)
+                    .labelsHidden().datePickerStyle(.field).fixedSize()
+                Text("to").font(.system(size: 14)).foregroundColor(Theme.muted)
+                DatePicker("To", selection: Binding(get: { customTo }, set: { customTo = $0; dateFilter = .custom(from: customFrom, to: $0) }), displayedComponents: .date)
+                    .labelsHidden().datePickerStyle(.field).fixedSize()
+            }
+            Button { pinnedOnly.toggle() } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: pinnedOnly ? "pin.fill" : "pin").font(.system(size: 13))
+                    Text("Pinned only").font(.system(size: 14.5))
+                }
+                .foregroundColor(pinnedOnly ? Theme.accent : Theme.text)
+                .padding(.horizontal, 14).frame(height: 36)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raised))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(pinnedOnly ? Theme.accent : .clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            if filtersActive {
+                Button("Clear filters", action: clearFilters).buttonStyle(FCButtonStyle(kind: .ghost, compact: true))
+            }
+        }
+    }
+
+    func centered<Extra: View>(_ title: String, _ detail: String, @ViewBuilder extra: () -> Extra = { EmptyView() }) -> some View {
         VStack(spacing: 10) {
             Spacer()
             Text(title).font(.system(size: 24, weight: .semibold)).foregroundColor(Theme.text)
             Text(detail).font(.system(size: 15)).foregroundColor(Theme.text.opacity(0.9)).multilineTextAlignment(.center).frame(maxWidth: 520)
+            extra()
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

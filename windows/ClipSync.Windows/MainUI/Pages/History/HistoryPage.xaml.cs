@@ -23,7 +23,8 @@ public partial class HistoryPage:System.Windows.Controls.UserControl,IDisposable
  {
   if(Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.F){FocusSearch();e.Handled=true;return;}
   if(Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.Z&&Model.UndoVisible){Model.UndoCommand.Execute(null);e.Handled=true;return;}
-  if(e.OriginalSource is System.Windows.Controls.TextBox)return;
+  // Typing and arrow keys belong to the search box and the date filter controls (combo box, date pickers, calendar).
+  if(e.OriginalSource is System.Windows.Controls.TextBox or ComboBox or ComboBoxItem or System.Windows.Controls.Calendar or System.Windows.Controls.Primitives.CalendarItem or System.Windows.Controls.Primitives.CalendarDayButton or System.Windows.Controls.Primitives.CalendarButton)return;
   if(e.Key is Key.Up or Key.Down){MoveSelection(e.Key==Key.Down?1:-1);e.Handled=true;return;}
   if(e.Key==Key.Enter){_ = Model.CopyAsync(HistoryList.SelectedItem as HistoryClipViewModel);e.Handled=true;return;}
   if(e.Key==Key.Delete){_ = Model.DeleteWithUndoAsync(HistoryList.SelectedItem as HistoryClipViewModel);e.Handled=true;}

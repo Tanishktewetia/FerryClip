@@ -55,6 +55,9 @@ public static class History
      if(count==14)
      {
       page.Model.Search="not-a-clip";await Settle(window);Assert(page.Model.EmptyTitle=="No results","No results");Capture(window,Path.Combine(output,$"noresults-{size.Item1}x{size.Item2}.png"));page.Model.Search="";
+      var m=page.Model;m.DateFilter=Infrastructure.HistoryDateFilter.Today;Assert(m.VisibleCount==5,"Today filter");m.DateFilter=Infrastructure.HistoryDateFilter.Yesterday;Assert(m.VisibleCount==5,"Yesterday filter");m.DateFilter=Infrastructure.HistoryDateFilter.Last7Days;Assert(m.VisibleCount==14,"Last 7 days filter");
+      m.DateFilter=Infrastructure.HistoryDateFilter.Custom;m.CustomFrom=DateTime.Today.AddDays(-2);m.CustomTo=DateTime.Today.AddDays(-1);await Settle(window);Assert(m.VisibleCount==9&&m.FiltersActive,"Custom range filter");Capture(window,Path.Combine(output,$"filter-custom-{size.Item1}x{size.Item2}.png"));
+      m.PinnedOnly=true;Assert(m.VisibleCount==0&&m.ShowEmptyClearFilters,"Pinned within range");m.DateFilter=Infrastructure.HistoryDateFilter.Any;Assert(m.VisibleCount==1,"Pinned only");m.ClearFilters();await Settle(window);Assert(m.VisibleCount==14&&!m.FiltersActive&&!m.PinnedOnly,"Clear filters");
       app.UpdateSettings(app.Settings with{History=app.Settings.Policy with{Save=false}});await Settle(window);Capture(window,Path.Combine(output,$"off-retained-{size.Item1}x{size.Item2}.png"));app.UpdateSettings(app.Settings with{History=app.Settings.Policy with{Save=true}});
       app.SetGlobalPaused(true);await Settle(window);Capture(window,Path.Combine(output,$"paused-{size.Item1}x{size.Item2}.png"));app.SetGlobalPaused(false);
      }

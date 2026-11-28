@@ -72,6 +72,16 @@ node site/build.cjs
 node site/serve.cjs
 ```
 
+### macOS (preview)
+
+The Mac app in `macos/` is a native Swift menu bar app (macOS 13+). It speaks the same protocol as the Windows app, so the Android app pairs with it the same way. Build it with Xcode or just the Command Line Tools (`xcode-select --install`):
+
+```bash
+scripts/build-macos.sh          # → dist/FerryClip.app and dist/FerryClip-macOS.zip (universal, ad-hoc signed)
+```
+
+The build is not notarized. On first launch, right-click **FerryClip.app → Open**, or allow it in **System Settings → Privacy & Security**. When macOS asks, allow **Local Network** access so your phone can find the Mac. Data lives in `~/Library/Application Support/FerryClip`, and logs in `~/Library/Logs/FerryClip`.
+
 Android build outputs include both `FerryClip-<versionName>.apk` and the fixed-name `FerryClip-Android.apk` under `dist/`. Windows outputs are also written to `dist/`. CI builds Windows release artifacts and Android debug builds; it does not access the local Android signing key.
 
 ## Privacy and troubleshooting

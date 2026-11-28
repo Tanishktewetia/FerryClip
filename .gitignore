@@ -87,3 +87,7 @@ TestResults/
 *.key
 Pasted text*.txt
 notes.txt
+
+# macOS (SwiftPM)
+macos/.build/
+macos/.swiftpm/

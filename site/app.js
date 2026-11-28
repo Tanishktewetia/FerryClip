@@ -40,11 +40,13 @@
     });
     document.addEventListener('click', event => { if (!event.target.closest('.nav')) closeMenu(); });
   }
-  document.querySelectorAll('.apk-download,.windows-download').forEach(link => link.addEventListener('click', () => {
-    const windows = link.classList.contains('windows-download');
-    document.querySelectorAll('.download-status').forEach(status => { status.textContent = windows
+  document.querySelectorAll('.apk-download,.windows-download,.mac-download').forEach(link => link.addEventListener('click', () => {
+    const message = link.classList.contains('windows-download')
         ? 'Windows installer download requested. Review the unsigned-binary warning and verify the checksum before running.'
-        : 'Android APK download requested. Open it from Downloads and allow installing unknown apps if Android asks.'; });
+        : link.classList.contains('mac-download')
+          ? 'Mac download requested. Move FerryClip to Applications, then allow it once in System Settings → Privacy & Security.'
+          : 'Android APK download requested. Open it from Downloads and allow installing unknown apps if Android asks.';
+    document.querySelectorAll('.download-status').forEach(status => { status.textContent = message; });
   }));
 
   const qrDialog = document.querySelector('#apk-qr-dialog');

@@ -208,9 +208,7 @@ internal fun HistoryScreen(onBack: () -> Unit) {
                                                 else {
                                                     com.clipsync.android.service.SyncRuntime.receiver.engine.hashGuard.observeLocal(text)
                                                     val clip = android.content.ClipData.newPlainText("FerryClip history", text)
-                                                    clip.description.extras = android.os.PersistableBundle().apply {
-                                                        putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                                    }
+                                                    clip.description.extras = com.clipsync.android.clipboard.ClipboardWriter.ownExtras()
                                                     context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
                                                     Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                                                 }

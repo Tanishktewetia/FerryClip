@@ -347,15 +347,11 @@ class ClipboardWatchService : Service() {
         queued.forEach { sendSignal.trySend(it.first.device.id) }
         val result = when {
             queued.isNotEmpty() -> ManualSendResult.QUEUED
-            results.any { it.second == ManualSendResult.ECHO } -> ManualSendResult.ECHO
-            results.any { it.second == ManualSendResult.DUPLICATE } -> ManualSendResult.DUPLICATE
             results.all { it.first.device.paused } -> ManualSendResult.PAUSED
             else -> results.first().second
         }
         SyncRuntime.update { it.copy(sendFeedback = when (result) {
             ManualSendResult.QUEUED -> "Sending to " + queued.size + " connected PC(s)…"
-            ManualSendResult.ECHO -> "Already received from a PC; not sent back."
-            ManualSendResult.DUPLICATE -> "Already sent; no duplicate needed."
             ManualSendResult.SENSITIVE -> "Sensitive clipboard skipped."
             ManualSendResult.PAUSED -> "All connected PCs are paused."
             ManualSendResult.DISCONNECTED -> "Connect a PC before sending."

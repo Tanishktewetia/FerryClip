@@ -56,7 +56,10 @@ class ClipboardReadActivity : Activity() {
             if (!state.paired || SyncRuntime.onManualSend == null) {
                 feedback("Not sent: wait for Connected, then tap Send again."); return
             }
-            val result = SyncRuntime.onManualSend?.invoke(text, sensitive)
+            // Clips FerryClip wrote itself (history Copy, a PC clip, copied logs) are only flagged to hide previews;
+            // send them. Sensitive clips from other apps, such as password managers, are still never sent.
+            val ownClip = com.clipsync.android.clipboard.ClipboardWriter.isOwnClip(clip?.description)
+            val result = SyncRuntime.onManualSend?.invoke(text, sensitive && !ownClip)
             if (result == ManualSendResult.QUEUED) ClipboardReadStore.recordRead(this, text)
         } catch (e: Exception) {
             FileLogger.warn("Manual clipboard read failed: "+e.javaClass.simpleName)

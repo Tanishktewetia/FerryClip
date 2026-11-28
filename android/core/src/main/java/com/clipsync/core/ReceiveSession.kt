@@ -7,6 +7,7 @@ class HashGuard {
     fun isEcho(text: String): Boolean = hash(text.toByteArray(Charsets.UTF_8)) == lastAppliedHash
     fun shouldApply(fingerprint: String): Boolean = fingerprint != lastAppliedHash
     fun applied(fingerprint: String) { lastAppliedHash = fingerprint }
+    fun forget() { lastAppliedHash = null }
     fun observeLocal(text: String): Boolean {
         if (isEcho(text)) return true
         lastAppliedHash = null

@@ -60,6 +60,7 @@ TestResults/
 !/docs/
 /docs/*
 !/docs/RELEASING.md
+!/docs/assets/
 
 # Test sources and preview/verification fixtures stay local
 /core-spec/

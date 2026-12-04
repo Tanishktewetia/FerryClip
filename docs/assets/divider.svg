@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 12" width="1200" height="12" role="presentation">
+  <defs>
+    <linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#5b8cff" stop-opacity="0"/><stop offset=".5" stop-color="#4fd1f5" stop-opacity=".55"/><stop offset="1" stop-color="#5eead4" stop-opacity="0"/></linearGradient>
+    <linearGradient id="s" x1="0" x2="1"><stop offset="0" stop-color="#72f2dc" stop-opacity="0"/><stop offset=".5" stop-color="#72f2dc"/><stop offset="1" stop-color="#72f2dc" stop-opacity="0"/></linearGradient>
+    <style>
+      .run { animation: run 5s cubic-bezier(.5,0,.5,1) infinite; }
+      @keyframes run { from { transform: translateX(-260px) } to { transform: translateX(1200px) } }
+      @media (prefers-reduced-motion: reduce) { .run { animation: none; opacity: 0 } }
+    </style>
+  </defs>
+  <rect x="0" y="5" width="1200" height="2" rx="1" fill="url(#g)"/>
+  <rect class="run" x="0" y="4" width="260" height="4" rx="2" fill="url(#s)"/>
+</svg>

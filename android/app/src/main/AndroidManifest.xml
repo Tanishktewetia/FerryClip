@@ -61,6 +61,11 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".service.RecoveryAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <service
             android:name=".ui.SendClipboardTileService"
             android:enabled="@bool/qs_tile_available"

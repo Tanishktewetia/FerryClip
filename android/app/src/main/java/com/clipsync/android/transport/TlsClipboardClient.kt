@@ -53,8 +53,29 @@ class TlsClipboardClient(private val context: Context, private val settings: Syn
         }
     }
     @Volatile private var modern = false
-    @Volatile private var lastPongAt = 0L
+    /**
+     * Last time any frame arrived from the PC, on the uptime clock. Uptime stops while the phone is
+     * suspended, so time spent asleep is not counted as missed heartbeats: a healthy connection that
+     * both sides kept open survives the phone (or the Mac) sleeping instead of being killed on wake.
+     */
+    @Volatile private var lastHeardAt = 0L
+    /** Uptime of an outstanding liveness check (0 = none), see [verifyAlive]. */
+    @Volatile private var aliveCheckAt = 0L
     private var heartbeatWatchdog: Job? = null
+    /** Keeps the CPU up briefly after the PC sends data, so a PONG or clipboard apply can finish while the screen is off. */
+    private val receiveWakeLock = runCatching {
+        context.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "FerryClip:receive").apply { setReferenceCounted(false) }
+    }.getOrNull()
+    /**
+     * Taken when the connection ends for any reason and deliberately not released by [close]: its timeout keeps the CPU
+     * up while the failure reaches the service and the service schedules the reconnect alarm. Without it, a PC that drops
+     * a sleeping phone leaves the phone suspended with no retry until the next unlock.
+     */
+    private val endWakeLock = runCatching {
+        context.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "FerryClip:disconnect").apply { setReferenceCounted(false) }
+    }.getOrNull()
     private fun write(message: ClipMessage) = synchronized(writeLock) {
         val active = readySocket ?: throw EOFException("Connection not ready")
         active.outputStream.write(FrameCodec.encode(message)); active.outputStream.flush()
@@ -64,7 +85,20 @@ class TlsClipboardClient(private val context: Context, private val settings: Syn
         if (closed) { next.close(); throw EOFException("Connection cancelled") }
         socket = next
     }
-    @Synchronized fun close() { heartbeatWatchdog?.cancel(); closed = true; readySocket = null; runCatching { socket?.close() }; socket = null }
+    @Synchronized fun close() {
+        heartbeatWatchdog?.cancel(); closed = true; readySocket = null; runCatching { socket?.close() }; socket = null
+        runCatching { if (receiveWakeLock?.isHeld == true) receiveWakeLock.release() }
+    }
+
+    /**
+     * Sends a PING and drops the connection if nothing comes back within [ALIVE_CHECK_MS]. Called after unlock or a
+     * network change, when a connection that looked open may have died while the phone slept. Blocking: call off the main thread.
+     */
+    fun verifyAlive() {
+        if (!modern || readySocket == null || aliveCheckAt != 0L) return
+        aliveCheckAt = android.os.SystemClock.uptimeMillis()
+        try { write(ClipMessage(MessageType.PING)) } catch (_: Exception) { close() }
+    }
 
     suspend fun run(address: String, port: Int = PORT, routeOverride: LocalPeerRoute? = null,
                     connected: suspend () -> Unit, receive: suspend (String, String?, Long?) -> Unit) {
@@ -112,13 +146,19 @@ class TlsClipboardClient(private val context: Context, private val settings: Syn
             connected()
             val observedPcClock = com.clipsync.android.history.ClipboardHistory.get(context).latestRemoteSequence(remote)
             write(SessionProtocol.hello(journal.latest, settings.replayOnConnect && !settings.paused, observedPcClock))
-            lastPongAt = android.os.SystemClock.elapsedRealtime()
-            var lastPing = lastPongAt
+            lastHeardAt = android.os.SystemClock.uptimeMillis()
+            var lastPing = lastHeardAt
             heartbeatWatchdog = CoroutineScope(currentCoroutineContext()).launch(Dispatchers.Default) {
                 while (isActive) {
                     delay(1000)
-                    if (modern && android.os.SystemClock.elapsedRealtime() - lastPongAt >= 30000) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (modern && now - lastHeardAt >= STALE_MS) {
                         FileLogger.warn("Two heartbeat replies missed; closing stale connection")
+                        close(); return@launch
+                    }
+                    val check = aliveCheckAt
+                    if (check != 0L && now - check >= ALIVE_CHECK_MS) {
+                        FileLogger.warn("Liveness check unanswered after wake; reconnecting")
                         close(); return@launch
                     }
                 }
@@ -127,23 +167,26 @@ class TlsClipboardClient(private val context: Context, private val settings: Syn
             val buffer = ByteArray(8192)
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (modern && now - lastPongAt >= 30000) throw java.net.SocketTimeoutException("Two heartbeats missed")
+                val now = android.os.SystemClock.uptimeMillis()
+                if (modern && now - lastHeardAt >= STALE_MS) throw java.net.SocketTimeoutException("Two heartbeats missed")
                 if (modern && now - lastPing >= 15000) { write(ClipMessage(MessageType.PING)); lastPing = now }
                 val count = try { input.read(buffer) } catch (_: java.net.SocketTimeoutException) { continue }
                 if (count < 0) throw EOFException("PC disconnected")
+                // Any traffic proves the PC is alive (its PINGs included), not only PONG replies.
+                lastHeardAt = android.os.SystemClock.uptimeMillis(); aliveCheckAt = 0L
+                runCatching { receiveWakeLock?.acquire(RECEIVE_WAKE_MS) }
                 for (frame in frames.push(buffer.copyOf(count))) {
                     when (frame.type) {
                         MessageType.HELLO -> {
                             val origin = SessionProtocol.origin(frame)
                             if (origin != null && !modern) {
                                 journal.observe(frame.lamport)
-                                modern = true; lastPongAt = android.os.SystemClock.elapsedRealtime()
+                                modern = true; lastHeardAt = android.os.SystemClock.uptimeMillis()
                                 journal.latest?.let { if (!settings.paused && SessionProtocol.replay(frame) && SessionProtocol.newer(it, frame.lamport, origin)) write(it) }
                             }
                         }
                         MessageType.PING -> if (modern) write(ClipMessage(MessageType.PONG))
-                        MessageType.PONG -> lastPongAt = android.os.SystemClock.elapsedRealtime()
+                        MessageType.PONG -> Unit
                         MessageType.STATE -> if (modern && !settings.paused && journal.accept(frame)) {
                             try { receive(frame.text ?: "", frame.deviceId, frame.lamport) }
                             catch (e: CancellationException) { throw e }
@@ -156,8 +199,19 @@ class TlsClipboardClient(private val context: Context, private val settings: Syn
                         else -> Unit
                     }
                 }
+                // Replies are written: let the phone sleep again instead of idling awake until the timeout.
+                runCatching { if (receiveWakeLock?.isHeld == true) receiveWakeLock.release() }
             }
-        } finally { close() }
+        } finally {
+            runCatching { endWakeLock?.acquire(END_WAKE_MS) }
+            close()
+        }
     }
-    companion object { const val PORT = 48653 }
+    companion object {
+        const val PORT = 48653
+        private const val STALE_MS = 30_000L
+        private const val ALIVE_CHECK_MS = 5_000L
+        private const val RECEIVE_WAKE_MS = 3_000L
+        private const val END_WAKE_MS = 10_000L
+    }
 }

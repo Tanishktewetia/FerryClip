@@ -51,10 +51,12 @@ class ClipboardWatchService : Service() {
     private var networkRegistered = false
     private var unlockRegistered = false
     private var reachabilityJob: Job? = null
+    /** Held (with a timeout) only while a connection attempt runs, so attempts finish while the screen is off. */
+    private var attemptWakeLock: android.os.PowerManager.WakeLock? = null
     private val sendSignal = Channel<String>(Channel.CONFLATED)
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { scope.launch { refreshReachability(); recover("Local route available") } }
+        override fun onAvailable(network: Network) { scope.launch { refreshReachability(); verifyConnected(); recover("Local route available") } }
         override fun onLost(network: Network) { scope.launch {
             sessions.values.toList().forEach { peer ->
                 if (peer.client?.network == network || !hasLocalNetwork()) {
@@ -71,7 +73,7 @@ class ClipboardWatchService : Service() {
         override fun onReceive(context: Context, intent: Intent?) {
             if (keyguard.isKeyguardLocked) return
             if (intent?.action == Intent.ACTION_USER_PRESENT || intent?.action == Intent.ACTION_USER_UNLOCKED || intent?.action == Intent.ACTION_SCREEN_ON) {
-                applyDeferred(); recover("Phone unlocked")
+                applyDeferred(); verifyConnected(); recover("Phone unlocked")
             }
         }
     }
@@ -83,6 +85,8 @@ class ClipboardWatchService : Service() {
         SyncRuntime.initialize(this)
         networks = getSystemService(ConnectivityManager::class.java)
         keyguard = getSystemService(KeyguardManager::class.java)
+        attemptWakeLock = runCatching { getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "FerryClip:connect").apply { setReferenceCounted(false) } }.getOrNull()
         pairingController = PairingController(applicationContext, settings, scope, ::saveDevices, ::connectPairedDevice)
         notifications = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -127,7 +131,7 @@ class ClipboardWatchService : Service() {
                 saveDevices(SyncRuntime.state.value.devices.filterNot { it.id == id }); sessions.remove(id)
                 if (SyncRuntime.state.value.devices.isEmpty()) { ClipboardReadStore.setServiceEnabled(false); stopSelf() }
             }
-            ACTION_RECOVER, null -> recover("Service resume")
+            ACTION_RECOVER, null -> recover(intent?.getStringExtra(EXTRA_REASON) ?: "Service resume")
             else -> recover("Service resume")
         }
         return START_STICKY
@@ -159,6 +163,7 @@ class ClipboardWatchService : Service() {
         updateDevice(id) { it.copy(connectionState = DeviceState.Connecting, connectedSince = null) }
         SyncRuntime.update { it.copy(error = null, sendFeedback = null) }
         acquireWifiLock()
+        runCatching { attemptWakeLock?.acquire(ATTEMPT_WAKE_MS) }
         peer.connectionJob = scope.launch {
             previous?.join()
             var shouldRetry = false
@@ -167,9 +172,12 @@ class ClipboardWatchService : Service() {
                 val endpoint = withContext(Dispatchers.IO) {
                     com.clipsync.android.security.KeyStoreIdentity()
                     PcDiscovery(applicationContext, settings).race(false) { hint ->
-                        val identity = try { ControlClient(applicationContext, selected.certFingerprint).probe(hint) }
+                        val probe = ControlClient(applicationContext, selected.certFingerprint)
+                        val identity = try { probe.probe(hint) }
                         catch (e: Exception) {
-                            if (generateSequence<Throwable>(e) { it.cause }.any { it is com.clipsync.android.security.PeerPinMismatchException } && formatAddress(hint) == selected.lastKnownAddress) {
+                            // Another saved PC now answering at this PC's old IP (DHCP reuse) is not an identity change.
+                            val otherSavedPc = probe.observedFingerprint?.let { seen -> SyncRuntime.state.value.devices.any { it.id != id && it.certFingerprint.equals(seen, true) } } == true
+                            if (!otherSavedPc && generateSequence<Throwable>(e) { it.cause }.any { it is com.clipsync.android.security.PeerPinMismatchException } && formatAddress(hint) == selected.lastKnownAddress) {
                                 identityChanged = true
                                 withContext(Dispatchers.Main) { updateDevice(id) { it.copy(connectionState = DeviceState.IdentityChanged, connectedSince = null) } }
                             }
@@ -182,6 +190,9 @@ class ClipboardWatchService : Service() {
                         hint
                     }
                 }
+                // A mismatch seen on another candidate (another PC now holding this one's old IP) must not
+                // poison an attempt that then found the right PC elsewhere.
+                identityChanged = false
                 val transport = TlsClipboardClient(applicationContext, settings, peer.journal, selected.certFingerprint) { peer.device.paused }
                 peer.client = transport
                 withContext(Dispatchers.IO) {
@@ -195,6 +206,7 @@ class ClipboardWatchService : Service() {
                             peer.receiver.connected(peer.device.paused)
                             SyncRuntime.update { it.copy(address = formatAddress(endpoint), error = null) }
                             updateAggregate(); FileLogger.info("Connected to PC " + selected.displayName + ": TLS 1.3, pinned identity"); applyDeferred()
+                            releaseAttemptLockIfIdle()
                         } },
                         receive = { text, origin, sequence ->
                             check(attempt == peer.generation)
@@ -223,7 +235,7 @@ class ClipboardWatchService : Service() {
             } catch (e: Exception) {
                 if (attempt == peer.generation) {
                     val stage = peer.client?.stage ?: ConnectionStage.IDLE
-                    shouldRetry = !identityChanged && ((peer.client == null && e is java.io.IOException) || RecoveryPolicy.retry(stage, e, false))
+                    shouldRetry = !identityChanged && RecoveryPolicy.retry(stage, e)
                     val message = if (e is ConnectionProblem) e.message ?: "Connection failed." else ConnectionDiagnostics.userMessage(stage, e)
                     failPeer(id, if (shouldRetry) "Connection interrupted. Reconnecting on the local network…" else message, e)
                 }
@@ -234,7 +246,13 @@ class ClipboardWatchService : Service() {
                     else if (peer.device.isActive && peer.device.paused) updateDevice(id) { it.copy(connectionState = DeviceState.Paused, connectedSince = null) }
                     else updateDevice(id) { it.copy(connectionState = DeviceState.Unreachable, connectedSince = null) }
                     updateAggregate(); releaseWifiLockIfIdle()
-                    if (shouldRetry && canRecover(peer)) peer.retryJob = scope.launch { delay(RecoveryPolicy.delayMillis(peer.retryAttempt++)); recoverPeer(peer, "Connection retry") }
+                    if (shouldRetry && canRecover(peer)) {
+                        val wait = RecoveryPolicy.delayMillis(peer.retryAttempt++)
+                        peer.retryJob = scope.launch { delay(wait); recoverPeer(peer, "Connection retry") }
+                        // Coroutine delays stop while the phone sleeps; this alarm still fires in Doze.
+                        scheduleRecoveryAlarm(wait)
+                    }
+                    releaseAttemptLockIfIdle()
                 }
             }
         }
@@ -283,6 +301,23 @@ class ClipboardWatchService : Service() {
     }
 
     private fun hasLocalNetwork() = LocalNetwork.routeForLocalPeer(networks) != null
+    /** A connection that looked open may have died while the phone slept: ping it and reconnect if it stays silent. */
+    private fun verifyConnected() {
+        sessions.values.forEach { peer -> peer.client?.let { client -> scope.launch(Dispatchers.IO) { client.verifyAlive() } } }
+    }
+    private fun releaseAttemptLockIfIdle() {
+        if (sessions.values.any { it.device.connectionState == DeviceState.Connecting }) return
+        runCatching { attemptWakeLock?.let { if (it.isHeld) it.release() } }
+    }
+    private fun scheduleRecoveryAlarm(delayMillis: Long) {
+        try {
+            val alarms = getSystemService(AlarmManager::class.java) ?: return
+            val trigger = PendingIntent.getBroadcast(this, 2207, Intent(this, RecoveryAlarmReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            // Inexact on purpose: needs no exact-alarm permission, and Doze still lets it through in maintenance windows.
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + maxOf(delayMillis, 5000L), trigger)
+        } catch (e: Exception) { FileLogger.warn("Recovery alarm unavailable: " + e.javaClass.simpleName) }
+    }
     private fun formatAddress(endpoint: PcEndpoint) = if (endpoint.address.contains(":") && !endpoint.address.startsWith("[")) "[" + endpoint.address + "]:" + endpoint.port else endpoint.address + ":" + endpoint.port
     private fun acquireWifiLock() {
         if (wifiLock?.isHeld == true) return
@@ -405,6 +440,7 @@ class ClipboardWatchService : Service() {
         SyncRuntime.onManualSend = null; SyncRuntime.cancelPairing(); SyncRuntime.sender.clear()
         SyncRuntime.receiver.disconnect(); SyncRuntime.receiver.clearDeferred(); sharedReceiverConnected = false
         wifiLock?.let { if (it.isHeld) it.release() }; wifiLock = null
+        runCatching { attemptWakeLock?.let { if (it.isHeld) it.release() } }
         ClipboardReadStore.setServiceRunning(false)
         SyncRuntime.update { it.copy(running = false, connecting = false, connected = false, pendingUnlock = false, error = null, devices = DevicePolicy.restore(it.devices)) }
         FileLogger.info("FerryClip service stopped; saved PC connections remain available"); super.onDestroy()
@@ -458,6 +494,8 @@ class ClipboardWatchService : Service() {
         const val ACTION_PAIR = "com.clipsync.android.PAIR"
         const val ACTION_PAUSE = "com.clipsync.android.PAUSE"
         const val ACTION_RECOVER = "com.clipsync.android.RECOVER"
+        const val EXTRA_REASON = "reason"
+        private const val ATTEMPT_WAKE_MS = 25_000L
         private const val CHANNEL = "ferryclip_status_v3"
         private const val NOTIFICATION_ID = 2201
     }

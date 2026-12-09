@@ -162,7 +162,7 @@ That's it. Copy on the computer and paste on the phone; to go the other way, cop
 
 ## 📦 Downloads
 
-The current release is [FerryClip v1.1.0](https://github.com/Tanishktewetia/FerryClip/releases/tag/v1.1.0). Fixed-name downloads always point at the [latest release](https://github.com/Tanishktewetia/FerryClip/releases/latest):
+The current release is [FerryClip v1.1.1](https://github.com/Tanishktewetia/FerryClip/releases/tag/v1.1.1). Fixed-name downloads always point at the [latest release](https://github.com/Tanishktewetia/FerryClip/releases/latest):
 
 | Platform | Download | Requirements |
 | --- | --- | --- |

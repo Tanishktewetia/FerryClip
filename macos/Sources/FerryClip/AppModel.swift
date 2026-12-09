@@ -47,7 +47,7 @@ enum Links {
 /// UI-thread facade over the sync server, clipboard, history and settings (the Mac twin of `AppState.cs`).
 @MainActor
 final class AppModel: ObservableObject {
-    static let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.1.0"
+    static let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.1.1"
 
     @Published private(set) var devices: [SyncServer.Phone] = []
     @Published private(set) var paused = false

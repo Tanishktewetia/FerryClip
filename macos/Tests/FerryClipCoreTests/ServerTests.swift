@@ -278,4 +278,26 @@ final class PhoneClient {
         #expect(replayed.type == .state && replayed.text == "copied while phone was away")
         sync.cancel()
     }
+
+    @Test func reconnectDoesNotReplayStaleClip() throws {
+        let (server, _) = try makeServer(port: 48807)
+        defer { server.stop() }
+        server.replayMaxAge = 0.3
+        let phoneId = try DeviceIdentity.generate()
+        let code = try server.beginPairing()
+        let pair = PhoneClient(port: 48807, identity: phoneId, alpn: SyncServer.pairProtocol)
+        try pair.start(); _ = try pair.readLine(); _ = try pair.readLine()
+        pair.sendLine("CONFIRM|" + code); _ = try pair.readLine(); pair.cancel()
+        Thread.sleep(forTimeInterval: 0.9)
+
+        server.broadcast("copied long before the phone came back")
+        Thread.sleep(forTimeInterval: 0.6)   // older than replayMaxAge
+        let sync = PhoneClient(port: 48807, identity: phoneId, alpn: nil)
+        try sync.start()
+        #expect(try sync.readLine() == "READY")
+        try sync.send(SessionProtocol.hello(latest: nil, replay: true))
+        #expect(try sync.readFrame().type == .hello)
+        #expect(try sync.readFrame(timeout: 2).type == .ping)   // heartbeat, not the stale clip
+        sync.cancel()
+    }
 }

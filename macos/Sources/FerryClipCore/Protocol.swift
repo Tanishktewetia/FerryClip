@@ -159,7 +159,9 @@ public enum SessionProtocol {
 public final class ReconnectJournal {
     private let deviceId: String
     private var clock: Int64 = 0
-    public private(set) var latest: ClipMessage?
+    public private(set) var latest: ClipMessage? { didSet { latestAt = latest == nil ? nil : Date() } }
+    /// When `latest` was last set, so stale clips can be left out of a reconnect replay.
+    public private(set) var latestAt: Date?
     public init(deviceId: String) { self.deviceId = deviceId }
 
     public func local(_ text: String) throws -> ClipMessage {

@@ -96,8 +96,10 @@ final class AppModel: ObservableObject {
         }
         let store = historyStore, sync = server
         clipboard.onText = { text, sensitive, source in
-            sync.broadcast(text)
             store.record(text, direction: "Copied", flaggedSensitive: sensitive)
+            // Password managers mark secrets as concealed: keep them on this Mac instead of pushing them to phones.
+            guard !sensitive else { Log.shared.info("Clipboard not sent: marked as a password/secret (front app: \(source ?? "unknown"))"); return }
+            sync.broadcast(text)
             Log.shared.info("Clipboard sent: text \(text.count) chars (front app: \(source ?? "unknown"))")
         }
         historyStore.onChange = { [weak self] in MainActor.assumeIsolated { self?.reloadHistory() } }

@@ -49,6 +49,7 @@ public final class SyncServer {
         let connection: NWConnection
         var peer: String?
         var modern = false
+        /// Uptime of the last frame of any kind from the phone (its PINGs and clips count, not only PONGs).
         var lastPong: UInt64 = 0
         var pingSent: UInt64 = 0
         var rttLogged = 0
@@ -75,6 +76,12 @@ public final class SyncServer {
     private var pairRestartRequired = false
     private var pairBusy = false
     public var replayOnConnect = true
+    /// A clip older than this is not pushed to a phone when it reconnects. Phones mostly reconnect when they are
+    /// unlocked, so replaying a copy from hours ago overwrote whatever was on the phone with seemingly random old text.
+    public var replayMaxAge: TimeInterval = 10 * 60
+    /// Missed heartbeats tolerated before a phone is dropped. A phone with its screen off often answers slowly or
+    /// skips a beat; dropping it after two misses left it disconnected until the next unlock.
+    static let missedHeartbeatLimit = 4.0
 
     public var fingerprint: String { identity.fingerprint }
 
@@ -228,6 +235,7 @@ public final class SyncServer {
         c.connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak c] data, _, complete, error in
             guard let self, let c, !c.closed else { return }
             if let data, !data.isEmpty {
+                c.lastPong = DispatchTime.now().uptimeNanoseconds   // any traffic proves the phone is alive
                 do {
                     for m in try c.frames.push(data) {
                         guard try self.handleFrame(m, c, peer: peer, epoch: epoch, generation: generation) else { return }
@@ -256,7 +264,11 @@ public final class SyncServer {
             c.lastPong = DispatchTime.now().uptimeNanoseconds
             send(c, try FrameCodec.encode(SessionProtocol.hello(latest: peerJournal.latest, replay: replayOnConnect && !peerPaused(peer))))
             if !peerPaused(peer), SessionProtocol.replay(m), let newest = peerJournal.latest, SessionProtocol.newer(newest, clock: m.lamport, origin: origin) {
-                send(c, try FrameCodec.encode(newest))
+                if let at = peerJournal.latestAt, Date().timeIntervalSince(at) > replayMaxAge {
+                    Log.shared.info("Reconnect replay skipped: newest clip is older than \(Int(replayMaxAge / 60)) min")
+                } else {
+                    send(c, try FrameCodec.encode(newest))
+                }
             }
         } else if m.type == .ping, c.modern {
             send(c, try FrameCodec.encode(ClipMessage(.pong)))
@@ -301,8 +313,8 @@ public final class SyncServer {
             guard let self, let c, !c.closed, self.clients.contains(where: { $0 === c }) else { return }
             guard c.modern else { return }
             let elapsed = Double(DispatchTime.now().uptimeNanoseconds - c.lastPong) / 1e9
-            if elapsed >= self.heartbeatInterval * 2 {
-                Log.shared.warn("Two heartbeat replies missed; closing stale connection")
+            if elapsed >= self.heartbeatInterval * SyncServer.missedHeartbeatLimit {
+                Log.shared.warn("Phone silent for \(Int(elapsed)) s (\(Int(SyncServer.missedHeartbeatLimit)) heartbeats); closing stale connection")
                 self.close(c); return
             }
             if let ping = try? FrameCodec.encode(ClipMessage(.ping)) { c.pingSent = DispatchTime.now().uptimeNanoseconds; self.send(c, ping) }
